@@ -6,9 +6,9 @@ export const SECONDS_PER_YEAR = 365 * 24 * 60 * 60;
 // Demo Oracle prices (Simulated USD) for local network #31337.
 // Real production MasterChef frontends source these from Chainlink/TWAP/DEX reserves.
 export const DEMO_PRICES_USD = {
-  FARM: 1.5,
-  LP1: 12.0, // FARM-ETH LP (simulated)
-  LP2: 2.0, // FARM-USDT LP (simulated)
+  FARM: 0.1,
+  LP1: 250.0, // FARM-ETH LP (simulated)
+  LP2: 100.0, // FARM-USDT LP (simulated)
 };
 
 export function getTokenPriceUsd(symbol) {

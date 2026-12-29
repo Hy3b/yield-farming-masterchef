@@ -26,7 +26,7 @@ async function main() {
 
   const latestBlock = await ethers.provider.getBlock("latest");
   const startTime = latestBlock.timestamp;
-  const rewardPerSecond = ethers.parseEther("1"); // 1 FARM/sec
+  const rewardPerSecond = ethers.parseEther("0.01"); // 0.01 FARM/sec (~864 FARM/day)
 
   const MasterChef = await ethers.getContractFactory("MasterChef");
   const masterChef = await MasterChef.deploy(rewardTokenAddress, rewardPerSecond, startTime);

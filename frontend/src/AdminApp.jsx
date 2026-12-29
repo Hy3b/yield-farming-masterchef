@@ -572,7 +572,7 @@ export default function AdminApp() {
                     value={rateInput}
                     disabled={busy}
                     onChange={(e) => setRateInput(e.target.value)}
-                    placeholder="Ví dụ: 2"
+                    placeholder="Ví dụ: 0.02"
                   />
                   <button
                     type="button"
@@ -589,7 +589,7 @@ export default function AdminApp() {
                   </button>
                 </div>
                 <div className="preset-chips">
-                  {["0.5", "1", "2", "5", "10"].map((val) => (
+                  {["0.005", "0.01", "0.02", "0.05", "0.1"].map((val) => (
                     <button
                       key={val}
                       type="button"

@@ -65,7 +65,7 @@ export default function PoolCard({
             </div>
             <h2>{PAIR_DESCRIPTIONS[pool.symbol] || pool.symbol}</h2>
             <div className="pool-sub-pair">
-              {pool.symbol} · {formatToken(metrics.poolRatePerSec, 3)} FARM/s
+              {pool.symbol} · {formatToken(metrics.poolRatePerSec, 4)} FARM/s
             </div>
           </div>
         </div>

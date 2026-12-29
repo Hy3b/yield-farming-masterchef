@@ -194,7 +194,7 @@ export default function OverviewStrip({
                   Pool #{pool.pid} <strong>{pool.symbol}</strong> (
                   {metrics.multiplier.toFixed(metrics.multiplier % 1 ? 1 : 0)}x ·{" "}
                   {metrics.allocPct.toFixed(1)}% ·{" "}
-                  {formatToken(metrics.poolRatePerSec, 3)} FARM/s)
+                  {formatToken(metrics.poolRatePerSec, 4)} FARM/s)
                 </span>
               );
             })}

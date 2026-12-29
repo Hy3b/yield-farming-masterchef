@@ -276,7 +276,7 @@ export default function PoolTable({
                     <span className="pool-pid">#{pool.pid}</span>
                   </div>
                   <span className="allowance-note">
-                    {pool.symbol} · {formatToken(metrics.poolRatePerSec, 3)} FARM/s
+                    {pool.symbol} · {formatToken(metrics.poolRatePerSec, 4)} FARM/s
                   </span>
                 </div>
               </div>
