@@ -242,6 +242,8 @@ contract MasterChef is Ownable, ReentrancyGuard {
         PoolInfo storage pool = poolInfo[_pid];
         UserInfo storage user = userInfo[_pid][msg.sender];
 
+        updatePool(_pid);
+
         uint256 amount = user.amount;
         user.amount = 0;
         user.rewardDebt = 0;

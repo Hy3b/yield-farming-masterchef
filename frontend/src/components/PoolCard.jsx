@@ -24,12 +24,15 @@ export default function PoolCard({
 
   const parsedAmount = parseInput(amountInput);
   const invalidAmount = parsedAmount === null || parsedAmount === 0n;
+  const insufficientBalance =
+    connected && parsedAmount !== null && parsedAmount > pool.lpBalance;
   const needsApprove =
     connected &&
     parsedAmount !== null &&
     parsedAmount > 0n &&
     pool.allowance < parsedAmount;
-  const canDeposit = connected && !busy && !invalidAmount && !needsApprove;
+  const canDeposit =
+    connected && !busy && !invalidAmount && !needsApprove && !insufficientBalance;
   const canWithdraw =
     connected && !busy && !invalidAmount && parsedAmount <= pool.userStaked;
 
@@ -229,6 +232,12 @@ export default function PoolCard({
             {parsedAmount === null && (
               <p className="field-error">Số lượng nhập không hợp lệ.</p>
             )}
+            {insufficientBalance && parsedAmount > pool.userStaked && (
+              <p className="field-error">
+                Số lượng vượt quá số dư ví ({formatToken(pool.lpBalance, 4)}{" "}
+                {pool.symbol}).
+              </p>
+            )}
           </div>
 
           <div className={`primary-actions ${needsApprove ? "with-approve" : ""}`}>
@@ -252,7 +261,13 @@ export default function PoolCard({
                   setAmountInput("")
                 )
               }
-              title={needsApprove ? "Cần Approve trước khi Deposit" : ""}
+              title={
+                insufficientBalance
+                  ? "Số dư LP trong ví không đủ"
+                  : needsApprove
+                  ? "Cần Approve trước khi Deposit"
+                  : ""
+              }
             >
               {needsApprove ? "2. Deposit" : "Deposit"}
             </button>
@@ -297,7 +312,21 @@ export default function PoolCard({
             type="button"
             className="btn btn-danger-outline btn-sm"
             disabled={busy || pool.userStaked === 0n}
-            onClick={() => onAction("emergency", pool)}
+            onClick={() => {
+              if (
+                window.confirm(
+                  `Xác nhận Emergency Withdraw toàn bộ ${formatToken(
+                    pool.userStaked,
+                    4
+                  )} ${pool.symbol} từ Pool #${pool.pid}?\n\nLưu ý: Bạn sẽ MẤT toàn bộ ${formatToken(
+                    pool.pending,
+                    6
+                  )} FARM đang chờ thu hoạch.`
+                )
+              ) {
+                onAction("emergency", pool);
+              }
+            }}
             title="Rút khẩn cấp toàn bộ LP gốc, chấp nhận bỏ toàn bộ FARM đang chờ"
           >
             Emergency Withdraw

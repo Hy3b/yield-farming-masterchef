@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ethers } from "ethers";
 import ActivityFeed from "./components/ActivityFeed";
 import ArchitectureView from "./components/ArchitectureView";
@@ -56,6 +56,7 @@ export default function AdminApp() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState({ text: "", kind: "info" });
   const [error, setError] = useState("");
+  const prevBlockRef = useRef(-1);
 
   const getReadProvider = useCallback(
     (modeOverride) => {
@@ -82,6 +83,10 @@ export default function AdminApp() {
 
       try {
         const snap = await fetchProtocolSnapshot(provider, "");
+        if (prevBlockRef.current >= 0 && snap.blockNumber < prevBlockRef.current) {
+          setAllocDrafts({});
+        }
+        prevBlockRef.current = snap.blockNumber;
         setChainOnline(true);
         setBlockNumber(snap.blockNumber);
         setRewardPerSecond(snap.rewardPerSecond);
@@ -663,7 +668,12 @@ export default function AdminApp() {
                         onClick={() =>
                           runOwnerTx(
                             `Cập nhật Pool #${pool.pid} (${pool.symbol}) → ${draftVal.toString()} AllocPoint`,
-                            (chef) => chef.set(pool.pid, draftVal, true)
+                            (chef) => chef.set(pool.pid, draftVal, true),
+                            () =>
+                              setAllocDrafts((prev) => ({
+                                ...prev,
+                                [pool.pid]: draftVal.toString(),
+                              }))
                           )
                         }
                       >

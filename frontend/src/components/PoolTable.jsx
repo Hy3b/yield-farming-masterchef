@@ -15,9 +15,15 @@ function ExpandedRow({ pool, metrics, connected, busy, onAction, onOpenRoi, onCo
 
   const parsedAmount = parseInput(amountInput);
   const invalidAmount = parsedAmount === null || parsedAmount === 0n;
+  const insufficientBalance =
+    connected && parsedAmount !== null && parsedAmount > pool.lpBalance;
   const needsApprove =
-    parsedAmount !== null && parsedAmount > 0n && pool.allowance < parsedAmount;
-  const canDeposit = connected && !busy && !invalidAmount && !needsApprove;
+    connected &&
+    parsedAmount !== null &&
+    parsedAmount > 0n &&
+    pool.allowance < parsedAmount;
+  const canDeposit =
+    connected && !busy && !invalidAmount && !needsApprove && !insufficientBalance;
   const canWithdraw =
     connected && !busy && !invalidAmount && parsedAmount <= pool.userStaked;
 
@@ -68,7 +74,21 @@ function ExpandedRow({ pool, metrics, connected, busy, onAction, onOpenRoi, onCo
               type="button"
               className="btn btn-danger-outline btn-sm"
               disabled={busy || pool.userStaked === 0n}
-              onClick={() => onAction("emergency", pool)}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `Xác nhận Emergency Withdraw toàn bộ ${formatToken(
+                      pool.userStaked,
+                      4
+                    )} ${pool.symbol} từ Pool #${pool.pid}?\n\nLưu ý: Bạn sẽ MẤT toàn bộ ${formatToken(
+                      pool.pending,
+                      6
+                    )} FARM đang chờ thu hoạch.`
+                  )
+                ) {
+                  onAction("emergency", pool);
+                }
+              }}
             >
               Emergency
             </button>
@@ -187,6 +207,13 @@ function ExpandedRow({ pool, metrics, connected, busy, onAction, onOpenRoi, onCo
                   onAction("deposit", pool, parsedAmount, () =>
                     setAmountInput("")
                   )
+                }
+                title={
+                  insufficientBalance
+                    ? "Số dư LP trong ví không đủ"
+                    : needsApprove
+                    ? "Cần Approve trước khi Deposit"
+                    : ""
                 }
               >
                 Deposit

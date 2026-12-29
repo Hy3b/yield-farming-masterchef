@@ -7,7 +7,7 @@ Hệ thống farm token kiểu **MasterChef** (lấy cảm hứng từ SushiSwap
 ### Smart Contracts & Scripts
 - `contracts/RewardToken.sol`: Token thưởng `FARM` (`ERC20Capped`), chỉ `MasterChef` (owner) được quyền mint.
 - `contracts/MockLPToken.sol`: LP token giả lập (`LP1`, `LP2`) dùng cho test và faucet local.
-- `contracts/MasterChef.sol`: Hợp đồng farm nhiều pool (`allocPoint`), phân chia thưởng theo giây và tỷ lệ stake thực tế (`totalStaked`), có `harvest`, `emergencyWithdraw`, `ReentrancyGuard`, `SafeERC20`, đo `balance delta` cho fee-on-transfer và `_safeRewardMint` khi chạm trần cap.
+- `contracts/MasterChef.sol`: Hợp đồng farm nhiều pool (`allocPoint`), phân chia thưởng theo giây và tỷ lệ stake thực tế (`totalStaked`), có `harvest`, `emergencyWithdraw` (gọi `updatePool` trước khi giảm `totalStaked`), `ReentrancyGuard`, `SafeERC20`, đo `balance delta` cho fee-on-transfer và `_safeRewardMint` khi chạm trần cap.
 - `scripts/deploy.js`: Deploy toàn bộ hợp đồng, thêm 2 pool (`LP1`, `LP2`), mint `1000 LP` mỗi loại cho 3 tài khoản đầu và xuất ABI/địa chỉ sang `frontend/src/contracts.json`.
 - `scripts/simulate.js`: Mô phỏng Alice & Bob stake theo tỷ lệ `1:3` trên mạng in-process.
 

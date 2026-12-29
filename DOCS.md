@@ -16,7 +16,7 @@ BlockChain/
 │   ├── deploy.js             # Deploy contracts, tạo 2 pool, xuất ABI/địa chỉ cho frontend
 │   └── simulate.js           # Kịch bản mô phỏng Alice & Bob stake theo tỷ lệ 1:3
 ├── test/
-│   └── MasterChef.test.js    # Bộ 13 unit tests kiểm tra toàn bộ logic và edge cases
+│   └── MasterChef.test.js    # Bộ 16 unit tests kiểm tra toàn bộ logic và edge cases
 ├── frontend/
 │   ├── index.html            # User App (MasterChef Farms — /)
 │   ├── admin.html            # Owner Console (MasterChef Kitchen — /admin.html)
@@ -122,7 +122,7 @@ Giả sử Pool 0 phát `1 FARM/giây`. Alice stake `100 LP`, Bob stake `300 LP`
   - `deposit(pid, amount)`: cập nhật pool, tính `pending`, nhận LP, cộng `user.amount` & `pool.totalStaked`, cập nhật `rewardDebt`, cuối cùng mint `pending` (auto-harvest).
   - `withdraw(pid, amount)`: kiểm tra `user.amount >= amount` (`"withdraw: not enough"`), cập nhật pool, tính `pending`, trừ `user.amount` & `pool.totalStaked`, cập nhật `rewardDebt`, mint `pending` rồi trả LP.
   - `harvest(pid)`: cập nhật pool, tính `pending`, cập nhật `rewardDebt` và mint thưởng cho user.
-  - `emergencyWithdraw(pid)`: rút toàn bộ `user.amount` LP về ví ngay lập tức, đặt `user.amount = 0` và `user.rewardDebt = 0`, bỏ qua toàn bộ thưởng đang chờ.
+  - `emergencyWithdraw(pid)`: gọi `updatePool(pid)` để chốt phần thưởng cho các ví còn lại trước khi giảm `totalStaked`, rút toàn bộ `user.amount` LP về ví ngay lập tức, đặt `user.amount = 0` và `user.rewardDebt = 0`, bỏ qua toàn bộ thưởng đang chờ của người rút.
 
 #### Các biện pháp an toàn đã áp dụng
 1. **Chống Reentrancy:** Mọi hàm thay đổi số dư user đều gắn `nonReentrant` và tuân thủ cập nhật state (`rewardDebt`, `amount`, `totalStaked`) trước khi mint/chuyển token.
@@ -152,11 +152,11 @@ Khi chạy `npm run deploy:local` trên Hardhat node:
 Mô phỏng in-process: Alice stake `100 LP1`, Bob stake `300 LP1`, tua nhanh `100 giây` bằng `time.increase(100)`, sau đó cả hai cùng `harvest` và in bảng so sánh số dư `FARM` (tỷ lệ Bob/Alice xấp xỉ `3x`).
 
 ### 3.3. `test/MasterChef.test.js`
-Gồm 13 unit tests bao phủ 4 nhóm:
+Gồm 16 unit tests bao phủ 4 nhóm:
 1. **Deployment & Access Control:** kiểm tra `owner` của `RewardToken`, `poolLength`, `totalAllocPoint`, chặn trùng LP khi `add`, chặn non-owner gọi `add`/`set`/`updateRewardPerSecond`/`mint`.
 2. **Reward Accrual & Distribution:** kiểm tra công thức 1 người stake 100s, 2 người stake tỷ lệ 1:3 từ cùng `startTime`, người vào sau không hưởng thưởng trước đó, donate trực tiếp LP không làm lệch chia thưởng.
 3. **Withdraw, Harvest & EmergencyWithdraw:** chặn rút quá số dư, rút kèm auto-harvest, `harvest` reset `pendingReward` về 0, `emergencyWithdraw` trả đủ LP và xoá thưởng chờ.
-4. **Dynamic Parameters, Cap & Events:** kiểm tra đổi `allocPoint` và `rewardPerSecond` có hiệu lực từ mốc thay đổi, chạm `cap` không gây revert khi rút/harvest, và phát đầy đủ 7 loại events.
+4. **Dynamic Parameters, Cap, Fairness & Edge Cases:** kiểm tra đổi `allocPoint` và `rewardPerSecond` có hiệu lực từ mốc thay đổi, chạm `cap` không gây revert khi rút/harvest, phát đầy đủ 7 loại events, auto-harvest khi `deposit` lần 2, bảo toàn phần thưởng cho ví còn lại khi có người `emergencyWithdraw`, và kiểm tra các điều kiện biên (`ZeroAddress`, `invalid pid`, `add` với `withUpdate = true`, thao tác số lượng `0`).
 
 ---
 

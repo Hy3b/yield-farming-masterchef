@@ -8,8 +8,18 @@ Tài liệu chứa các sơ đồ chuẩn khớp 100% với mã nguồn hiện t
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> FE["Frontend (React + Vite + ethers v6)"]
-    FE --> MM["Ví MetaMask"]
+    U["Người dùng"] --> FE1["User App: MasterChef Farms (/)"]
+    O["Chủ sở hữu (Owner)"] --> FE2["Owner Console (/admin.html)"]
+
+    subgraph Frontend["Frontend Multi-page (React 18 + Vite 5 + ethers v6)"]
+        FE1
+        FE2
+        OR["Demo Oracle (Simulated USD) & ROI Calc"]
+        AF["Activity Feed (Incremental Block Cache)"]
+    end
+
+    FE1 --> MM["MetaMask / Local Demo Wallet"]
+    FE2 --> MM
     MM -- "Ký giao dịch RPC (ChainId 31337)" --> HN["Hardhat Local Node"]
 
     subgraph SmartContracts["Smart Contracts (Solidity 0.8.24)"]
@@ -34,20 +44,22 @@ flowchart LR
     User["Tác nhân: User"]
     Owner["Tác nhân: Owner"]
 
-    subgraph UserActions["Chức năng Người dùng"]
+    subgraph UserActions["Chức năng Người dùng (/)"]
         UC1["Faucet (+100 Mock LP)"]
         UC2["Approve LP Token"]
         UC3["Deposit (Stake LP)"]
         UC4["Withdraw (Unstake LP)"]
-        UC5["Harvest (Nhận FARM)"]
+        UC5["Harvest / Harvest All"]
         UC6["Emergency Withdraw (Bỏ thưởng)"]
-        UC7["Xem Pending Reward"]
+        UC7["Xem Pending Reward, TVL / APR / APY"]
+        UC8["Tính ROI (Demo Oracle) & Xem Nhật ký"]
     end
 
-    subgraph OwnerActions["Chức năng Quản trị (onlyOwner)"]
+    subgraph OwnerActions["Chức năng Quản trị (/admin.html · onlyOwner)"]
         OC1["Add Pool (add)"]
         OC2["Cập nhật trọng số (set)"]
         OC3["Đổi tốc độ phát thưởng (updateRewardPerSecond)"]
+        OC4["Xem Sơ đồ Kiến trúc & Audit Quyền"]
     end
 
     User --> UC1
@@ -57,10 +69,12 @@ flowchart LR
     User --> UC5
     User --> UC6
     User --> UC7
+    User --> UC8
 
     Owner --> OC1
     Owner --> OC2
     Owner --> OC3
+    Owner --> OC4
 ```
 
 ---

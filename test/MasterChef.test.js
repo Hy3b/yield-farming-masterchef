@@ -324,5 +324,105 @@ describe("MasterChef Yield Farming", function () {
       // Silence unused variable check
       expect(await lp1.symbol()).to.equal("LP1");
     });
+
+    it("auto-harvests accrued rewards on a subsequent deposit and emits Harvest", async function () {
+      const { alice, masterChef, rewardToken } = await loadFixture(deployFarmFixture);
+
+      await masterChef.connect(alice).deposit(0, ethers.parseEther("100"));
+      await time.increase(60);
+
+      const pendingBefore = await masterChef.pendingReward(0, alice.address);
+      expect(pendingBefore).to.be.gt(0n);
+
+      await expect(masterChef.connect(alice).deposit(0, ethers.parseEther("50")))
+        .to.emit(masterChef, "Harvest");
+
+      const aliceFarm = await rewardToken.balanceOf(alice.address);
+      expect(aliceFarm).to.be.gte(pendingBefore);
+      expect((await masterChef.userInfo(0, alice.address)).amount).to.equal(
+        ethers.parseEther("150")
+      );
+    });
+
+    it("preserves reward fairness for remaining stakers after another user calls emergencyWithdraw", async function () {
+      const { alice, bob, lp1, rewardToken } = await loadFixture(deployFarmFixture);
+
+      const now = await time.latest();
+      const futureStart = now + 100;
+
+      const RewardToken = await ethers.getContractFactory("RewardToken");
+      const rt = await RewardToken.deploy(CAP);
+      const MasterChef = await ethers.getContractFactory("MasterChef");
+      const chef = await MasterChef.deploy(
+        await rt.getAddress(),
+        REWARD_PER_SECOND,
+        futureStart
+      );
+      await rt.transferOwnership(await chef.getAddress());
+      await chef.add(1000, await lp1.getAddress(), false);
+
+      const aliceStake = ethers.parseEther("100");
+      const bobStake = ethers.parseEther("300");
+      await lp1.connect(alice).approve(await chef.getAddress(), aliceStake);
+      await lp1.connect(bob).approve(await chef.getAddress(), bobStake);
+
+      await chef.connect(alice).deposit(0, aliceStake);
+      await chef.connect(bob).deposit(0, bobStake);
+
+      // Advance to exactly 100s after startTime; disable automine so emergencyWithdraw mines at exact timestamp
+      await time.setNextBlockTimestamp(futureStart + 100);
+      await chef.connect(alice).emergencyWithdraw(0);
+
+      // Alice gets her LP back and forfeits all rewards
+      expect(await rt.balanceOf(alice.address)).to.equal(0n);
+      expect((await chef.userInfo(0, alice.address)).amount).to.equal(0n);
+
+      // Bob should have earned 75 FARM (300/400 * 100) for the first 100s, NOT 100 FARM
+      const bobPendingAt100 = await chef.pendingReward(0, bob.address);
+      expect(bobPendingAt100).to.equal(ethers.parseEther("75"));
+
+      // After another 100s alone, Bob earns ~100 more FARM -> total ~175 FARM (tiny 1e-10 rounding from 100e30 / 300e18)
+      await time.increaseTo(futureStart + 200);
+      expect(await chef.pendingReward(0, bob.address)).to.be.closeTo(
+        ethers.parseEther("175"),
+        ethers.parseUnits("1", 10)
+      );
+      expect(await rewardToken.totalSupply()).to.equal(0n);
+    });
+
+    it("validates zero addresses, invalid pids, withUpdate on add, and zero-amount edge cases", async function () {
+      const { alice, masterChef } = await loadFixture(deployFarmFixture);
+
+      const MasterChef = await ethers.getContractFactory("MasterChef");
+      await expect(
+        MasterChef.deploy(ethers.ZeroAddress, REWARD_PER_SECOND, await time.latest())
+      ).to.be.revertedWith("MasterChef: zero reward token");
+
+      await expect(
+        masterChef.add(100, ethers.ZeroAddress, false)
+      ).to.be.revertedWith("MasterChef: zero lp token");
+
+      const badPid = 99n;
+      await expect(masterChef.set(badPid, 100, false)).to.be.revertedWith("MasterChef: invalid pid");
+      await expect(masterChef.updatePool(badPid)).to.be.revertedWith("MasterChef: invalid pid");
+      await expect(masterChef.pendingReward(badPid, alice.address)).to.be.revertedWith("MasterChef: invalid pid");
+      await expect(masterChef.connect(alice).deposit(badPid, 1n)).to.be.revertedWith("MasterChef: invalid pid");
+      await expect(masterChef.connect(alice).withdraw(badPid, 1n)).to.be.revertedWith("MasterChef: invalid pid");
+      await expect(masterChef.connect(alice).harvest(badPid)).to.be.revertedWith("MasterChef: invalid pid");
+      await expect(masterChef.connect(alice).emergencyWithdraw(badPid)).to.be.revertedWith("MasterChef: invalid pid");
+
+      // add with _withUpdate = true updates existing pools cleanly
+      const MockLPToken = await ethers.getContractFactory("MockLPToken");
+      const lp3 = await MockLPToken.deploy("LP3", "LP3");
+      await expect(masterChef.add(200, await lp3.getAddress(), true))
+        .to.emit(masterChef, "PoolAdded")
+        .withArgs(2n, await lp3.getAddress(), 200n);
+
+      // Zero-amount deposit, withdraw, harvest, and emergencyWithdraw succeed cleanly
+      await expect(masterChef.connect(alice).deposit(0, 0n)).to.not.be.reverted;
+      await expect(masterChef.connect(alice).withdraw(0, 0n)).to.not.be.reverted;
+      await expect(masterChef.connect(alice).harvest(0)).to.not.be.reverted;
+      await expect(masterChef.connect(alice).emergencyWithdraw(0)).to.not.be.reverted;
+    });
   });
 });

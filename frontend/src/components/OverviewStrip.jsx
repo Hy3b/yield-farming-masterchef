@@ -1,5 +1,5 @@
 import { calcPct, formatCompactSupply, formatToken } from "../utils/format";
-import { DEMO_PRICES_USD, formatUsd } from "../utils/mockOracle";
+import { DEMO_PRICES_USD, bigIntToFloat, formatUsd } from "../utils/mockOracle";
 
 export default function OverviewStrip({
   rewardPerSecond,
@@ -146,7 +146,7 @@ export default function OverviewStrip({
           <div className="kpi-sub">
             {account
               ? `≈ ${formatUsd(
-                  (Number(farmBalance) / 1e18) * DEMO_PRICES_USD.FARM
+                  bigIntToFloat(farmBalance) * DEMO_PRICES_USD.FARM
                 )} (Simulated)`
               : "FARM phát thải ước tính / năm"}
           </div>
