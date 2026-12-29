@@ -18,13 +18,28 @@ BlockChain/
 ├── test/
 │   └── MasterChef.test.js    # Bộ 13 unit tests kiểm tra toàn bộ logic và edge cases
 ├── frontend/
-│   ├── index.html
-│   ├── vite.config.js
+│   ├── index.html            # User App (MasterChef Farms — /)
+│   ├── admin.html            # Owner Console (MasterChef Kitchen — /admin.html)
+│   ├── vite.config.js        # Multi-page build + rewrite /admin -> /admin.html
 │   ├── package.json
 │   └── src/
 │       ├── main.jsx
-│       ├── App.jsx           # Giao diện kết nối MetaMask và tương tác các pool
-│       ├── App.css
+│       ├── admin-main.jsx
+│       ├── App.jsx           # Giao diện người dùng (Cards/Table, Harvest All, ROI Calc)
+│       ├── AdminApp.jsx      # Cổng quản trị onlyOwner + kiến trúc & audit
+│       ├── App.css           # Theme sáng/ấm MasterChef (PancakeSwap/SushiSwap inspired)
+│       ├── components/
+│       │   ├── OverviewStrip.jsx
+│       │   ├── PoolCard.jsx
+│       │   ├── PoolTable.jsx
+│       │   ├── RoiCalculatorModal.jsx
+│       │   ├── ActivityFeed.jsx
+│       │   ├── ArchitectureView.jsx
+│       │   └── TokenIcons.jsx
+│       ├── utils/
+│       │   ├── onchain.js    # Snapshot, MetaMask network switch & incremental event cache
+│       │   ├── mockOracle.js # Demo Oracle (Simulated USD), TVL/APR/APY & ROI
+│       │   └── format.js     # Format số, địa chỉ và tài khoản demo
 │       └── contracts.json    # Sinh tự động khi chạy deploy:local
 ├── hardhat.config.js         # Cấu hình compiler 0.8.24 và auto-mine mỗi 3 giây
 ├── package.json
@@ -147,20 +162,21 @@ Gồm 13 unit tests bao phủ 4 nhóm:
 
 ## 4. Giao diện Frontend (`frontend/`)
 
-Xây dựng bằng **React 18 + Vite 5 + ethers v6** trong `frontend/src/App.jsx` và `frontend/src/App.css`:
+Xây dựng bằng **React 18 + Vite 5 + ethers v6** với kiến trúc multi-page tách biệt rõ người dùng cuối và quản trị viên:
 
-- **Tải cấu hình an toàn:** Dùng `import.meta.glob("./contracts.json", { eager: true })` để `vite build` vẫn chạy thành công ngay cả khi chưa deploy (hiển thị banner nhắc chạy `npm run deploy:local`).
-- **Quản lý ví & mạng:**
-  - Kết nối MetaMask qua `ethers.BrowserProvider(window.ethereum)` và `eth_requestAccounts`.
-  - Kiểm tra `chainId` (`31337`), tự động gọi `wallet_switchEthereumChain` hoặc `wallet_addEthereumChain` (RPC `http://127.0.0.1:8545`) nếu ví đang ở mạng khác.
-  - Lắng nghe sự kiện `accountsChanged` và `chainChanged` để đồng bộ UI.
-- **Cập nhật thời gian thực:** `setInterval` mỗi `3000 ms` gọi `loadFarmData`, khớp với cấu hình `mining: { auto: true, interval: 3000 }` trong `hardhat.config.js` để `pendingReward` tăng liên tục trên màn hình.
-- **Tương tác từng Pool (`PoolCard`):**
-  - Hiển thị `allocPoint`, tổng đã stake, số dư LP ví, số LP đã stake và phần thưởng chờ (`FARM`).
-  - Nút **Max ví** điền nhanh toàn bộ số dư LP.
-  - Nút **Faucet (+100 LP)** mint thêm 100 LP giả lập vào ví.
-  - Nút **Approve** chỉ hiển thị khi `allowance < amount` nhập vào; nút **Deposit** tự khoá cho tới khi đã approve đủ.
-  - Các nút **Deposit**, **Withdraw**, **Harvest**, **Emergency Withdraw** đều hiển thị trạng thái giao dịch và tự khoá trong lúc chờ xác nhận (`busy`).
+- **User App (`/` — `src/App.jsx`):**
+  - Thiết kế **sáng/ấm** lấy cảm hứng từ PancakeSwap/SushiSwap với logo MasterChef riêng (`TokenIcons.jsx`) và icon cặp token kép (`FARM-ETH`, `FARM-USDT`).
+  - Luôn hiển thị danh sách pool **kể cả trước khi kết nối ví** cùng các chỉ số `TVL`, `APR`, `APY`, `Multiplier` (`allocPoint / 100`).
+  - Thanh điều khiển: lọc (`Tất cả` / `Đang stake`), tìm kiếm, sắp xếp (`PID`, `APR`, `TVL`, `AllocPoint`), chuyển đổi **`Cards / Table`**, nút **`Harvest All`** và **`RoiCalculatorModal`** (`1D` / `7D` / `30D` / `1Y`, lãi đơn hoặc lãi kép hàng ngày).
+  - Phần học thuật (*Chế độ trình chiếu*, *Cổng Owner Console*, bảng giá *Demo Oracle*) được gom gọn vào menu tiện ích `⋯`; công thức on-chain (`accRewardPerShare`, `rewardDebt`, `lastRewardTime`) nằm trong drawer **Công thức** của từng pool.
+- **Owner Console (`/admin.html` — `src/AdminApp.jsx`):**
+  - Chặn truy cập UI nếu không phải `MasterChef.owner()` (đồng thời giải thích rõ bảo mật thực sự nằm ở modifier `onlyOwner` trong Solidity).
+  - Quản lý `updateRewardPerSecond`, `set` (`allocPoint`), `add` (thêm pool mới), kèm tab **Sơ đồ & Kiến trúc** (`ArchitectureView`), **Kiểm tra Quyền & Bảo mật**, và **Nhật ký Quản trị**.
+- **Tầng dữ liệu & Demo Oracle (`src/utils/`):**
+  - `onchain.js`: dùng `import.meta.glob("../contracts.json", { eager: true })` để build an toàn kể cả khi chưa deploy; kiểm tra `chainId` (`31337`) và tự chuyển/thêm mạng trên MetaMask; **cache sự kiện tăng dần theo block (`lastQueriedBlock + 1`)** và tự reset cache khi chain reset.
+  - `mockOracle.js`: cấu hình giá mô phỏng minh bạch (`Simulated USD`: `FARM = $1.50`, `LP1 = $12.00`, `LP2 = $2.00`) để tính `TVL`, `APR`, `APY` và `ROI` trên mạng local.
+- **Cập nhật thời gian thực:** `setInterval` mỗi `3000 ms` đồng bộ với `mining: { auto: true, interval: 3000 }` trong `hardhat.config.js` để `pendingReward` tăng liên tục.
+- **Nhật ký sự kiện (`ActivityFeed.jsx`):** hỗ trợ lọc `Tất cả`, `Ví của tôi`, `Deposit`, `Harvest`, `Withdraw`, `Emergency`, và `Quản trị`.
 
 ---
 
@@ -180,7 +196,7 @@ npx hardhat run scripts/simulate.js
 # 3. Khởi chạy hệ thống local
 npm run node           # Terminal 1: giữ node chạy liên tục
 npm run deploy:local   # Terminal 2: deploy contracts và tạo contracts.json
-npm run frontend       # Terminal 2: mở UI tại http://localhost:5173
+npm run frontend       # Terminal 2: mở UI tại http://localhost:5173 (và /admin.html)
 ```
 
 > **Lưu ý khi dùng MetaMask trên Hardhat local:** Mỗi lần khởi động lại `npm run node`, blockchain reset về block `0`. Cần chạy lại `npm run deploy:local` và chọn **Settings → Advanced → Clear activity tab data** trong MetaMask để tránh lỗi lệch nonce.

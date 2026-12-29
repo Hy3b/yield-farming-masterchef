@@ -1,35 +1,46 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ethers } from "ethers";
 import OverviewStrip from "./components/OverviewStrip";
 import PoolCard from "./components/PoolCard";
-import ArchitectureView from "./components/ArchitectureView";
+import PoolTable from "./components/PoolTable";
 import ActivityFeed from "./components/ActivityFeed";
-import AdminPanel from "./components/AdminPanel";
+import RoiCalculatorModal from "./components/RoiCalculatorModal";
+import { MasterChefLogo } from "./components/TokenIcons";
 import {
   DEMO_ACCOUNTS,
   LOCAL_RPC_URL,
-  formatCompactSupply,
+  PAIR_DESCRIPTIONS,
   formatToken,
   getAccountLabel,
   shortAddress,
 } from "./utils/format";
+import { DEMO_PRICES_USD, calcPoolMetrics, formatUsd } from "./utils/mockOracle";
+import {
+  allowLocalWallet,
+  contracts,
+  ensureMetamaskNetwork,
+  fetchProtocolSnapshot,
+  isDeployed,
+  queryMasterChefEvents,
+  targetChainId,
+} from "./utils/onchain";
 
-const contractModules = import.meta.glob("./contracts.json", { eager: true });
-const rawContracts = contractModules["./contracts.json"];
-const contracts = rawContracts ? rawContracts.default ?? rawContracts : null;
-
-const TABS = [
-  { id: "farming", label: "Tổng quan & Farming" },
-  { id: "architecture", label: "Sơ đồ & Kiến trúc" },
-  { id: "activity", label: "Nhật ký Giao dịch" },
-  { id: "admin", label: "Quản trị (Owner)" },
-];
+const USER_ACCOUNTS = DEMO_ACCOUNTS.filter((a) => a.role === "User");
 
 export default function App() {
   const [account, setAccount] = useState("");
   const [walletMode, setWalletMode] = useState(""); // "" | "local" | "metamask"
   const [activeTab, setActiveTab] = useState("farming");
   const [presentationMode, setPresentationMode] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef(null);
+
+  // PancakeSwap-style farm controls
+  const [farmFilter, setFarmFilter] = useState("all"); // "all" | "staked"
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState("pid"); // "pid" | "apr" | "tvl" | "alloc"
+  const [viewMode, setViewMode] = useState("card"); // "card" | "table"
+  const [roiTarget, setRoiTarget] = useState(null); // { pool, metrics }
 
   const [blockNumber, setBlockNumber] = useState(0);
   const [chainOnline, setChainOnline] = useState(false);
@@ -38,8 +49,6 @@ export default function App() {
   const [rewardSupply, setRewardSupply] = useState(0n);
   const [rewardCap, setRewardCap] = useState(0n);
   const [totalAllocPoint, setTotalAllocPoint] = useState(0n);
-  const [masterChefOwner, setMasterChefOwner] = useState("");
-  const [rewardTokenOwner, setRewardTokenOwner] = useState("");
   const [pools, setPools] = useState([]);
   const [events, setEvents] = useState([]);
 
@@ -47,9 +56,15 @@ export default function App() {
   const [status, setStatus] = useState({ text: "", kind: "info" });
   const [error, setError] = useState("");
 
-  const isDeployed = Boolean(contracts && contracts.masterChef?.address);
-  const targetChainId = Number(contracts?.chainId || 31337);
-  const allowLocalWallet = import.meta.env.DEV && targetChainId === 31337;
+  useEffect(() => {
+    const onDocClick = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
 
   const getReadProvider = useCallback(
     (modeOverride) => {
@@ -65,275 +80,85 @@ export default function App() {
       }
       return null;
     },
-    [allowLocalWallet, walletMode]
-  );
-
-  const ensureCorrectNetwork = useCallback(async () => {
-    const provider = new ethers.BrowserProvider(window.ethereum);
-    const network = await provider.getNetwork();
-    if (Number(network.chainId) === targetChainId) {
-      return provider;
-    }
-
-    const hexChainId = "0x" + targetChainId.toString(16);
-    try {
-      await window.ethereum.request({
-        method: "wallet_switchEthereumChain",
-        params: [{ chainId: hexChainId }],
-      });
-    } catch (switchErr) {
-      if (switchErr.code === 4902) {
-        await window.ethereum.request({
-          method: "wallet_addEthereumChain",
-          params: [
-            {
-              chainId: hexChainId,
-              chainName: "Hardhat Localhost",
-              nativeCurrency: { name: "ETH", symbol: "ETH", decimals: 18 },
-              rpcUrls: [LOCAL_RPC_URL],
-            },
-          ],
-        });
-      } else {
-        throw switchErr;
-      }
-    }
-    return new ethers.BrowserProvider(window.ethereum);
-  }, [targetChainId]);
-
-  const loadEvents = useCallback(
-    async (provider, chef) => {
-      try {
-        const [
-          deposits,
-          withdraws,
-          harvests,
-          emergencies,
-          poolAdded,
-          poolUpdated,
-          rateUpdated,
-        ] = await Promise.all([
-          chef.queryFilter(chef.filters.Deposit(), 0, "latest"),
-          chef.queryFilter(chef.filters.Withdraw(), 0, "latest"),
-          chef.queryFilter(chef.filters.Harvest(), 0, "latest"),
-          chef.queryFilter(chef.filters.EmergencyWithdraw(), 0, "latest"),
-          chef.queryFilter(chef.filters.PoolAdded(), 0, "latest"),
-          chef.queryFilter(chef.filters.PoolUpdated(), 0, "latest"),
-          chef.queryFilter(chef.filters.RewardPerSecondUpdated(), 0, "latest"),
-        ]);
-
-        const normalize = (list, type, mapArgs) =>
-          list.map((ev) => ({
-            id: `${ev.transactionHash}-${ev.index}`,
-            type,
-            blockNumber: ev.blockNumber,
-            txIndex: ev.transactionIndex ?? 0,
-            logIndex: ev.index ?? 0,
-            txHash: ev.transactionHash,
-            ...mapArgs(ev.args),
-          }));
-
-        const merged = [
-          ...normalize(deposits, "Deposit", (a) => ({
-            user: a.user,
-            pid: Number(a.pid),
-            amount: a.amount,
-          })),
-          ...normalize(withdraws, "Withdraw", (a) => ({
-            user: a.user,
-            pid: Number(a.pid),
-            amount: a.amount,
-          })),
-          ...normalize(harvests, "Harvest", (a) => ({
-            user: a.user,
-            pid: Number(a.pid),
-            amount: a.amount,
-          })),
-          ...normalize(emergencies, "EmergencyWithdraw", (a) => ({
-            user: a.user,
-            pid: Number(a.pid),
-            amount: a.amount,
-          })),
-          ...normalize(poolAdded, "PoolAdded", (a) => ({
-            pid: Number(a.pid),
-            allocPoint: a.allocPoint.toString(),
-          })),
-          ...normalize(poolUpdated, "PoolUpdated", (a) => ({
-            pid: Number(a.pid),
-            allocPoint: a.allocPoint.toString(),
-          })),
-          ...normalize(rateUpdated, "RewardPerSecondUpdated", (a) => ({
-            oldRate: a.oldRate,
-            newRate: a.newRate,
-          })),
-        ];
-
-        merged.sort((a, b) => {
-          if (b.blockNumber !== a.blockNumber) return b.blockNumber - a.blockNumber;
-          if (b.txIndex !== a.txIndex) return b.txIndex - a.txIndex;
-          return b.logIndex - a.logIndex;
-        });
-
-        setEvents(merged.slice(0, 40));
-      } catch {
-        // Ignore transient event query failures
-      }
-    },
-    []
+    [walletMode]
   );
 
   const loadFarmData = useCallback(
-    async (userOverride, modeOverride, includeEvents = false) => {
+    async (
+      userOverride,
+      modeOverride,
+      { includeEvents = false, forceEvents = false } = {}
+    ) => {
       if (!isDeployed) return;
       const targetUser = userOverride !== undefined ? userOverride : account;
       const provider = getReadProvider(modeOverride);
       if (!provider) return;
 
       try {
-        const [network, currentBlock] = await Promise.all([
-          provider.getNetwork(),
-          provider.getBlockNumber(),
-        ]);
-
-        if (Number(network.chainId) !== targetChainId) {
-          setChainOnline(false);
-          setError(
-            `Sai mạng (chainId ${network.chainId}). Vui lòng chuyển sang Hardhat (${targetChainId}).`
-          );
-          return;
-        }
-
-        const chef = new ethers.Contract(
-          contracts.masterChef.address,
-          contracts.masterChef.abi,
-          provider
-        );
-        const rewardToken = new ethers.Contract(
-          contracts.rewardToken.address,
-          contracts.rewardToken.abi,
-          provider
-        );
-
-        const [
-          rate,
-          supply,
-          cap,
-          totalAlloc,
-          length,
-          chefOwner,
-          tokenOwner,
-          farmBal,
-        ] = await Promise.all([
-          chef.rewardPerSecond(),
-          rewardToken.totalSupply(),
-          rewardToken.cap(),
-          chef.totalAllocPoint(),
-          chef.poolLength(),
-          chef.owner(),
-          rewardToken.owner(),
-          targetUser ? rewardToken.balanceOf(targetUser) : Promise.resolve(0n),
-        ]);
-
-        const poolCount = Number(length);
-        const loadedPools = [];
-        for (let pid = 0; pid < poolCount; pid++) {
-          const [info, user, pending] = await Promise.all([
-            chef.poolInfo(pid),
-            targetUser
-              ? chef.userInfo(pid, targetUser)
-              : Promise.resolve({ amount: 0n, rewardDebt: 0n }),
-            targetUser
-              ? chef.pendingReward(pid, targetUser)
-              : Promise.resolve(0n),
-          ]);
-
-          const lpContract = new ethers.Contract(
-            info.lpToken,
-            contracts.lpAbi,
-            provider
-          );
-          const knownLp = contracts.lpTokens?.find(
-            (t) => t.address.toLowerCase() === info.lpToken.toLowerCase()
-          );
-          const [symbol, lpBalance, allowance] = await Promise.all([
-            knownLp ? Promise.resolve(knownLp.symbol) : lpContract.symbol(),
-            targetUser ? lpContract.balanceOf(targetUser) : Promise.resolve(0n),
-            targetUser
-              ? lpContract.allowance(targetUser, contracts.masterChef.address)
-              : Promise.resolve(0n),
-          ]);
-
-          loadedPools.push({
-            pid,
-            lpAddress: info.lpToken,
-            symbol,
-            allocPoint: info.allocPoint,
-            lastRewardTime: info.lastRewardTime,
-            accRewardPerShare: info.accRewardPerShare,
-            totalStaked: info.totalStaked,
-            userStaked: user.amount,
-            rewardDebt: user.rewardDebt,
-            pending,
-            lpBalance,
-            allowance,
-          });
-        }
-
+        const snap = await fetchProtocolSnapshot(provider, targetUser);
         setChainOnline(true);
-        setBlockNumber(currentBlock);
-        setRewardPerSecond(rate);
-        setRewardSupply(supply);
-        setRewardCap(cap);
-        setTotalAllocPoint(totalAlloc);
-        setMasterChefOwner(chefOwner);
-        setRewardTokenOwner(tokenOwner);
-        setFarmBalance(farmBal);
-        setPools(loadedPools);
+        setBlockNumber(snap.blockNumber);
+        setRewardPerSecond(snap.rewardPerSecond);
+        setRewardSupply(snap.rewardSupply);
+        setRewardCap(snap.rewardCap);
+        setTotalAllocPoint(snap.totalAllocPoint);
+        setFarmBalance(snap.farmBalance);
+        setPools(snap.pools);
 
         if (includeEvents) {
-          await loadEvents(provider, chef);
+          try {
+            const list = await queryMasterChefEvents(
+              snap.chef,
+              snap.blockNumber,
+              forceEvents
+            );
+            setEvents(list);
+          } catch {
+            // ignore transient event errors
+          }
         }
       } catch (err) {
         setChainOnline(false);
-        if (targetUser) {
+        if (targetUser || err.code === "WRONG_NETWORK") {
           setError(
             err.shortMessage || err.message || "Không tải được dữ liệu hợp đồng."
           );
         }
       }
     },
-    [account, getReadProvider, isDeployed, loadEvents, targetChainId]
+    [account, getReadProvider]
   );
 
-  // Initial read-only load + periodic refresh every 3 seconds
   useEffect(() => {
     if (!isDeployed) return;
-    loadFarmData(account, walletMode, true);
+    loadFarmData(account, walletMode, { includeEvents: true });
     const timer = setInterval(() => {
-      loadFarmData(account, walletMode, activeTab === "activity");
+      loadFarmData(account, walletMode, {
+        includeEvents: activeTab === "activity",
+      });
     }, 3000);
     return () => clearInterval(timer);
-  }, [account, activeTab, isDeployed, loadFarmData, walletMode]);
+  }, [account, activeTab, loadFarmData, walletMode]);
 
   const connectMetaMask = async () => {
     setError("");
     setStatus({ text: "", kind: "info" });
     if (!window.ethereum) {
       setError(
-        "Chưa phát hiện ví MetaMask. Vui lòng cài MetaMask hoặc dùng Ví Local (Hardhat)."
+        "Chưa phát hiện ví MetaMask. Bạn có thể cài MetaMask hoặc dùng nhanh Ví Demo (Alice #1 / Bob #2)."
       );
       return;
     }
     try {
       setBusy(true);
-      await ensureCorrectNetwork();
+      await ensureMetamaskNetwork(LOCAL_RPC_URL);
       const accounts = await window.ethereum.request({
         method: "eth_requestAccounts",
       });
       if (accounts.length > 0) {
         setWalletMode("metamask");
         setAccount(accounts[0]);
-        await loadFarmData(accounts[0], "metamask", true);
+        await loadFarmData(accounts[0], "metamask", { includeEvents: true });
         setStatus({
           text: `Đã kết nối MetaMask (${shortAddress(accounts[0])}).`,
           kind: "success",
@@ -346,7 +171,7 @@ export default function App() {
     }
   };
 
-  const connectLocalAccount = async (index = 0) => {
+  const connectDemoUser = async (index = 1) => {
     setError("");
     setStatus({ text: "", kind: "info" });
     try {
@@ -363,9 +188,9 @@ export default function App() {
       const addr = await signer.getAddress();
       setWalletMode("local");
       setAccount(addr);
-      await loadFarmData(addr, "local", true);
+      await loadFarmData(addr, "local", { includeEvents: true });
       setStatus({
-        text: `Đang dùng ${getAccountLabel(addr)} (${shortAddress(addr)}) trên Hardhat local.`,
+        text: `Đang dùng ví ${getAccountLabel(addr)} (${shortAddress(addr)}).`,
         kind: "success",
       });
     } catch (err) {
@@ -379,6 +204,14 @@ export default function App() {
     }
   };
 
+  const handleConnectPrompt = () => {
+    if (allowLocalWallet) {
+      connectDemoUser(1);
+    } else {
+      connectMetaMask();
+    }
+  };
+
   const disconnectWallet = () => {
     setAccount("");
     setWalletMode("");
@@ -389,35 +222,32 @@ export default function App() {
 
   useEffect(() => {
     if (!window.ethereum || !isDeployed || walletMode !== "metamask") return;
-
     const handleAccountsChanged = (accounts) => {
       if (accounts.length === 0) {
         disconnectWallet();
       } else {
         setAccount(accounts[0]);
-        loadFarmData(accounts[0], "metamask", true);
+        loadFarmData(accounts[0], "metamask", { includeEvents: true });
       }
     };
-
     const handleChainChanged = () => {
       if (account) {
-        loadFarmData(account, "metamask", true);
+        loadFarmData(account, "metamask", { includeEvents: true });
       }
     };
-
     window.ethereum.on("accountsChanged", handleAccountsChanged);
     window.ethereum.on("chainChanged", handleChainChanged);
     return () => {
       window.ethereum.removeListener("accountsChanged", handleAccountsChanged);
       window.ethereum.removeListener("chainChanged", handleChainChanged);
     };
-  }, [account, isDeployed, loadFarmData, walletMode]);
+  }, [account, loadFarmData, walletMode]);
 
-  const getSignerAndChef = async () => {
+  const getSignerContracts = async () => {
     const provider =
       walletMode === "local"
         ? new ethers.JsonRpcProvider(LOCAL_RPC_URL)
-        : await ensureCorrectNetwork();
+        : await ensureMetamaskNetwork(LOCAL_RPC_URL);
     const signer =
       walletMode === "local"
         ? await provider.getSigner(account)
@@ -427,7 +257,7 @@ export default function App() {
       contracts.masterChef.abi,
       signer
     );
-    return { provider, signer, chef };
+    return { signer, chef };
   };
 
   const handleAction = async (type, pool, amount, onSuccess) => {
@@ -436,7 +266,7 @@ export default function App() {
     setBusy(true);
 
     try {
-      const { signer, chef } = await getSignerAndChef();
+      const { signer, chef } = await getSignerContracts();
       const lp = new ethers.Contract(pool.lpAddress, contracts.lpAbi, signer);
 
       let tx;
@@ -485,7 +315,7 @@ export default function App() {
       await tx.wait();
       setStatus({ text: doneText, kind: "success" });
       if (onSuccess) onSuccess();
-      await loadFarmData(account, walletMode, true);
+      await loadFarmData(account, walletMode, { includeEvents: true });
     } catch (err) {
       setStatus({ text: "", kind: "info" });
       setError(err.shortMessage || err.message || "Giao dịch thất bại.");
@@ -494,83 +324,119 @@ export default function App() {
     }
   };
 
-  const handleAdminAction = async (type, payload) => {
-    if (!account) return;
+  const handleHarvestAll = async () => {
+    const claimable = pools.filter((p) => p.pending > 0n);
+    if (!account || claimable.length === 0) return;
+
     setError("");
     setBusy(true);
     try {
-      const { chef } = await getSignerAndChef();
-      let tx;
-      let doneText = "Đã cập nhật cấu hình.";
-      if (type === "updateRate") {
+      const { chef } = await getSignerContracts();
+      for (let i = 0; i < claimable.length; i++) {
+        const p = claimable[i];
         setStatus({
-          text: `Đang cập nhật tốc độ phát thải sang ${formatToken(payload.rate, 4)} FARM/s...`,
+          text: `Đang Harvest (${i + 1}/${claimable.length}): Pool #${p.pid} (${p.symbol})...`,
           kind: "info",
         });
-        tx = await chef.updateRewardPerSecond(payload.rate);
-        doneText = `Đã cập nhật tốc độ phát thải sang ${formatToken(payload.rate, 4)} FARM/s.`;
-      } else if (type === "updateAlloc") {
-        setStatus({
-          text: `Đang cập nhật Pool #${payload.pid} sang ${payload.allocPoint.toString()} AllocPoint...`,
-          kind: "info",
-        });
-        tx = await chef.set(payload.pid, payload.allocPoint, true);
-        doneText = `Đã cập nhật Pool #${payload.pid} → ${payload.allocPoint.toString()} AllocPoint.`;
+        const tx = await chef.harvest(p.pid);
+        await tx.wait();
       }
-
-      await tx.wait();
-      setStatus({ text: doneText, kind: "success" });
-      await loadFarmData(account, walletMode, true);
+      setStatus({
+        text: `Đã thu hoạch toàn bộ FARM từ ${claimable.length} pool về ví!`,
+        kind: "success",
+      });
+      await loadFarmData(account, walletMode, { includeEvents: true });
     } catch (err) {
       setStatus({ text: "", kind: "info" });
-      setError(err.shortMessage || err.message || "Cập nhật thất bại.");
+      setError(err.shortMessage || err.message || "Thu hoạch hàng loạt thất bại.");
     } finally {
       setBusy(false);
     }
   };
 
-  const isOwnerConnected =
-    Boolean(account && masterChefOwner) &&
-    account.toLowerCase() === masterChefOwner.toLowerCase();
+  const poolItems = useMemo(
+    () =>
+      pools.map((pool) => ({
+        pool,
+        metrics: calcPoolMetrics(pool, rewardPerSecond, totalAllocPoint),
+      })),
+    [pools, rewardPerSecond, totalAllocPoint]
+  );
+
+  const filteredPoolItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = poolItems.filter(({ pool }) => {
+      if (farmFilter === "staked" && pool.userStaked === 0n) return false;
+      if (!q) return true;
+      const pair = (PAIR_DESCRIPTIONS[pool.symbol] || "").toLowerCase();
+      return (
+        pool.symbol.toLowerCase().includes(q) ||
+        pair.includes(q) ||
+        `#${pool.pid}`.includes(q)
+      );
+    });
+
+    list.sort((a, b) => {
+      if (sortBy === "apr") {
+        return (b.metrics.apr ?? -1) - (a.metrics.apr ?? -1);
+      }
+      if (sortBy === "tvl") {
+        return b.metrics.tvlUsd - a.metrics.tvlUsd;
+      }
+      if (sortBy === "alloc") {
+        return Number(b.pool.allocPoint - a.pool.allocPoint);
+      }
+      return a.pool.pid - b.pool.pid;
+    });
+
+    return list;
+  }, [poolItems, farmFilter, searchQuery, sortBy]);
 
   return (
     <div className={`app-shell ${presentationMode ? "presentation-mode" : ""}`}>
       <header className="topbar">
         <div className="brand-group">
-          <div className="brand-mark" aria-hidden="true">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z" />
-              <path d="M3 7l9 5 9-5" />
-              <path d="M12 22V12" />
-            </svg>
-          </div>
+          <MasterChefLogo variant="user" />
           <div>
             <div className="brand-title-row">
-              <h1>MasterChef Yield Farming</h1>
+              <h1>MasterChef Farms</h1>
               <span className={`live-chip ${chainOnline ? "" : "offline"}`}>
                 <span className="pulse-dot" />
                 {chainOnline ? `LIVE · #${blockNumber}` : "OFFLINE"}
               </span>
             </div>
             <p className="brand-subtitle">
-              Hệ thống farm token đa pool theo giây · Solidity 0.8.24 · Chain #{targetChainId}
+              Yield Farming · Chain #{targetChainId}
             </p>
           </div>
         </div>
 
-        <div className="topbar-controls">
+        <nav className="topbar-nav" aria-label="Điều hướng chính">
           <button
             type="button"
-            className={`btn btn-ghost btn-sm ${presentationMode ? "active" : ""}`}
-            onClick={() => setPresentationMode((v) => !v)}
-            title="Phóng to chữ và mở rộng bố cục để dễ nhìn trên máy chiếu"
+            className={`nav-pill ${activeTab === "farming" ? "active" : ""}`}
+            onClick={() => setActiveTab("farming")}
           >
-            {presentationMode ? "Đang trình chiếu" : "Chế độ trình chiếu"}
+            <span>Farms</span>
+            {pools.length > 0 && <span className="tab-count">{pools.length}</span>}
           </button>
+          <button
+            type="button"
+            className={`nav-pill ${activeTab === "activity" ? "active" : ""}`}
+            onClick={() => {
+              setActiveTab("activity");
+              loadFarmData(account, walletMode, { includeEvents: true });
+            }}
+          >
+            <span>Nhật ký</span>
+            {events.length > 0 && <span className="tab-count">{events.length}</span>}
+          </button>
+        </nav>
 
+        <div className="topbar-controls">
           {allowLocalWallet && walletMode === "local" && (
-            <div className="account-switcher" role="group" aria-label="Chuyển ví demo nhanh">
-              {DEMO_ACCOUNTS.map((demo) => {
+            <div className="account-switcher" role="group" aria-label="Chuyển ví demo">
+              {USER_ACCOUNTS.map((demo) => {
                 const active =
                   account.toLowerCase() === demo.address.toLowerCase();
                 return (
@@ -579,8 +445,8 @@ export default function App() {
                     type="button"
                     className={`switcher-btn ${active ? "active" : ""}`}
                     disabled={busy}
-                    onClick={() => connectLocalAccount(demo.index)}
-                    title={`${demo.label} (${demo.role}) — ${demo.address}`}
+                    onClick={() => connectDemoUser(demo.index)}
+                    title={`${demo.label} — ${demo.address}`}
                   >
                     {demo.label}
                   </button>
@@ -596,9 +462,9 @@ export default function App() {
                   type="button"
                   className="btn btn-amber btn-sm"
                   disabled={busy || !isDeployed}
-                  onClick={() => connectLocalAccount(0)}
+                  onClick={() => connectDemoUser(1)}
                 >
-                  Ví Local (Hardhat)
+                  Demo (Alice)
                 </button>
               )}
               <button
@@ -607,14 +473,16 @@ export default function App() {
                 disabled={busy || !isDeployed}
                 onClick={connectMetaMask}
               >
-                Kết nối MetaMask
+                Kết nối Ví
               </button>
             </>
           ) : (
             <>
               <div className="wallet-badge">
-                <span className={`wallet-role ${isOwnerConnected ? "" : "user"}`}>
-                  {isOwnerConnected ? "Owner" : "User"}
+                <span className="wallet-role user">
+                  {getAccountLabel(account) === shortAddress(account)
+                    ? "User"
+                    : getAccountLabel(account)}
                 </span>
                 <span className="mono">{shortAddress(account)}</span>
               </div>
@@ -624,10 +492,48 @@ export default function App() {
                 disabled={busy}
                 onClick={disconnectWallet}
               >
-                Ngắt kết nối
+                Thoát
               </button>
             </>
           )}
+
+          <div className="utility-wrap" ref={menuRef}>
+            <button
+              type="button"
+              className={`btn btn-ghost btn-sm ${menuOpen ? "active" : ""}`}
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-expanded={menuOpen}
+              aria-label="Mở tiện ích thêm"
+            >
+              ⋯
+            </button>
+            {menuOpen && (
+              <div className="utility-popover">
+                <button
+                  type="button"
+                  className="utility-item"
+                  onClick={() => {
+                    setPresentationMode((v) => !v);
+                    setMenuOpen(false);
+                  }}
+                >
+                  <span>Chế độ trình chiếu</span>
+                  <span>{presentationMode ? "Bật" : "Tắt"}</span>
+                </button>
+                <a className="utility-item" href="/admin.html">
+                  <span>Cổng Owner Console</span>
+                  <span>↗</span>
+                </a>
+                <div className="utility-meta">
+                  <strong>Demo Oracle (Simulated USD)</strong>
+                  <br />
+                  FARM: {formatUsd(DEMO_PRICES_USD.FARM)} · LP1:{" "}
+                  {formatUsd(DEMO_PRICES_USD.LP1)} · LP2:{" "}
+                  {formatUsd(DEMO_PRICES_USD.LP2)}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -678,163 +584,149 @@ export default function App() {
         </div>
       )}
 
-      <nav className="tabs-bar" aria-label="Điều hướng chính">
-        {TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            className={`tab-btn ${activeTab === tab.id ? "active" : ""}`}
-            onClick={() => {
-              setActiveTab(tab.id);
-              if (tab.id === "activity") {
-                loadFarmData(account, walletMode, true);
-              }
-            }}
-          >
-            <span>{tab.label}</span>
-            {tab.id === "activity" && events.length > 0 && (
-              <span className="tab-count">{events.length}</span>
-            )}
-            {tab.id === "farming" && pools.length > 0 && (
-              <span className="tab-count">{pools.length}</span>
-            )}
-          </button>
-        ))}
-      </nav>
-
       {isDeployed && activeTab === "farming" && (
         <>
-          {!account ? (
-            <section className="hero-stage">
-              <div className="hero-card">
-                <div>
-                  <p className="eyebrow">DEMO TRỰC TIẾP · LOCAL BLOCKCHAIN</p>
-                  <h2>Stake LP Token, nhận thưởng FARM mỗi giây.</h2>
-                  <p className="hero-desc">
-                    Toàn bộ logic phân chia phần thưởng chạy tự động trong smart
-                    contract <code>MasterChef.sol</code> — không có máy chủ trung
-                    gian, không thể sửa đổi tỷ lệ thưởng lén lút. Chọn{" "}
-                    <strong>Ví Local</strong> để demo chuyển nhanh giữa{" "}
-                    <code>Admin #0</code>, <code>Alice #1</code>,{" "}
-                    <code>Bob #2</code> hoặc kết nối <strong>MetaMask</strong>.
-                  </p>
-                </div>
+          <OverviewStrip
+            rewardPerSecond={rewardPerSecond}
+            rewardSupply={rewardSupply}
+            rewardCap={rewardCap}
+            totalAllocPoint={totalAllocPoint}
+            farmBalance={farmBalance}
+            poolItems={poolItems}
+            account={account}
+            busy={busy}
+            onHarvestAll={handleHarvestAll}
+          />
 
-                <div className="hero-actions">
-                  {allowLocalWallet && (
-                    <button
-                      type="button"
-                      className="btn btn-amber btn-lg"
-                      disabled={busy}
-                      onClick={() => connectLocalAccount(0)}
-                    >
-                      Bắt đầu Demo · Ví Local (#0)
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-surface btn-lg"
-                    disabled={busy}
-                    onClick={connectMetaMask}
-                  >
-                    Kết nối MetaMask
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-lg"
-                    onClick={() => setActiveTab("architecture")}
-                  >
-                    Xem sơ đồ kiến trúc
-                  </button>
-                </div>
+          <div className="farms-toolbar" role="region" aria-label="Bộ lọc và sắp xếp pool">
+            <div className="toolbar-left">
+              <div className="segmented" role="group" aria-label="Lọc trạng thái">
+                <button
+                  type="button"
+                  className={`seg-btn ${farmFilter === "all" ? "active" : ""}`}
+                  onClick={() => setFarmFilter("all")}
+                >
+                  Tất cả ({poolItems.length})
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${farmFilter === "staked" ? "active" : ""}`}
+                  onClick={() => setFarmFilter("staked")}
+                >
+                  Đang stake (
+                  {poolItems.filter((i) => i.pool.userStaked > 0n).length})
+                </button>
               </div>
 
-              <div className="hero-stats-side">
-                <div className="hero-stat-box accent">
-                  <span>Tốc độ phát thải</span>
-                  <strong>{formatToken(rewardPerSecond, 2)} FARM/s</strong>
-                  <small>Tự mine mỗi 3 giây/block</small>
-                </div>
-                <div className="hero-stat-box">
-                  <span>Tổng cung tối đa</span>
-                  <strong>{formatCompactSupply(rewardCap)}</strong>
-                  <small>ERC20Capped bảo vệ lạm phát</small>
-                </div>
-                <div className="hero-stat-box">
-                  <span>Pool đang hoạt động</span>
-                  <strong>{pools.length || 2} Pools</strong>
-                  <small>LP1 (1000) · LP2 (500) Alloc</small>
-                </div>
-                <div className="hero-stat-box">
-                  <span>Sự kiện đã ghi</span>
-                  <strong>{events.length} Events</strong>
-                  <small>Đọc trực tiếp từ chain log</small>
-                </div>
-              </div>
-            </section>
-          ) : (
-            <OverviewStrip
-              rewardPerSecond={rewardPerSecond}
-              rewardSupply={rewardSupply}
-              rewardCap={rewardCap}
-              totalAllocPoint={totalAllocPoint}
-              blockNumber={blockNumber}
-              farmBalance={farmBalance}
-              pools={pools}
-              account={account}
-            />
-          )}
+              <input
+                type="search"
+                className="search-input"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm cặp LP (vd: ETH, USDT)..."
+                aria-label="Tìm pool"
+              />
+            </div>
 
-          {account && (
+            <div className="toolbar-right">
+              <select
+                className="sort-select"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                aria-label="Sắp xếp pool"
+              >
+                <option value="pid">Sắp xếp: Mặc định (PID)</option>
+                <option value="apr">APR cao nhất</option>
+                <option value="tvl">TVL cao nhất</option>
+                <option value="alloc">AllocPoint cao nhất</option>
+              </select>
+
+              <div className="segmented" role="group" aria-label="Chế độ hiển thị">
+                <button
+                  type="button"
+                  className={`seg-btn ${viewMode === "card" ? "active" : ""}`}
+                  onClick={() => setViewMode("card")}
+                >
+                  Cards
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${viewMode === "table" ? "active" : ""}`}
+                  onClick={() => setViewMode("table")}
+                >
+                  Table
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {filteredPoolItems.length === 0 ? (
+            <div className="empty-feed">
+              {pools.length === 0
+                ? chainOnline
+                  ? "Chưa có pool nào trong MasterChef. Hãy mở Cổng Owner (/admin.html) để thêm pool."
+                  : "Đang chờ kết nối Hardhat node (http://127.0.0.1:8545)..."
+                : "Không tìm thấy pool phù hợp với bộ lọc hiện tại."}
+            </div>
+          ) : viewMode === "card" ? (
             <main className="pools-grid">
-              {pools.map((pool) => (
+              {filteredPoolItems.map(({ pool, metrics }) => (
                 <PoolCard
                   key={pool.pid}
                   pool={pool}
-                  totalAllocPoint={totalAllocPoint}
-                  rewardPerSecond={rewardPerSecond}
+                  metrics={metrics}
+                  connected={Boolean(account)}
                   busy={busy}
                   onAction={handleAction}
+                  onOpenRoi={(p, m) => setRoiTarget({ pool: p, metrics: m })}
+                  onConnectPrompt={handleConnectPrompt}
                 />
               ))}
             </main>
+          ) : (
+            <PoolTable
+              items={filteredPoolItems}
+              connected={Boolean(account)}
+              busy={busy}
+              onAction={handleAction}
+              onOpenRoi={(p, m) => setRoiTarget({ pool: p, metrics: m })}
+              onConnectPrompt={handleConnectPrompt}
+            />
           )}
         </>
-      )}
-
-      {isDeployed && activeTab === "architecture" && (
-        <ArchitectureView
-          contracts={contracts}
-          masterChefOwner={masterChefOwner}
-          rewardTokenOwner={rewardTokenOwner}
-          rewardPerSecond={rewardPerSecond}
-          rewardCap={rewardCap}
-          totalAllocPoint={totalAllocPoint}
-        />
       )}
 
       {isDeployed && activeTab === "activity" && (
         <ActivityFeed
           events={events}
           pools={pools}
+          currentAccount={account}
           busy={busy}
-          onRefresh={() => loadFarmData(account, walletMode, true)}
+          onRefresh={() =>
+            loadFarmData(account, walletMode, {
+              includeEvents: true,
+              forceEvents: true,
+            })
+          }
         />
       )}
 
-      {isDeployed && activeTab === "admin" && (
-        <AdminPanel
-          account={account}
-          masterChefOwner={masterChefOwner}
-          rewardTokenOwner={rewardTokenOwner}
-          rewardPerSecond={rewardPerSecond}
-          pools={pools}
-          busy={busy}
-          onAdminAction={handleAdminAction}
-          allowLocalWallet={allowLocalWallet}
-          onSwitchDemoAccount={(idx) => connectLocalAccount(idx)}
+      {roiTarget && (
+        <RoiCalculatorModal
+          pool={roiTarget.pool}
+          metrics={roiTarget.metrics}
+          onClose={() => setRoiTarget(null)}
         />
       )}
+
+      <footer className="app-footer">
+        <span>
+          MasterChef Farms · Bảo mật bởi <code>ReentrancyGuard</code>,{" "}
+          <code>SafeERC20</code> &amp; <code>ERC20Capped</code> · Giá USD là{" "}
+          <strong>Simulated USD</strong>
+        </span>
+        <a href="/admin.html">Cổng Quản trị (Owner Console) ↗</a>
+      </footer>
     </div>
   );
 }
