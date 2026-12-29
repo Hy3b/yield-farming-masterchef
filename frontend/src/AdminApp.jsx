@@ -35,7 +35,6 @@ export default function AdminApp() {
   const [account, setAccount] = useState("");
   const [walletMode, setWalletMode] = useState(""); // "" | "local" | "metamask"
   const [activeTab, setActiveTab] = useState("controls");
-  const [presentationMode, setPresentationMode] = useState(false);
 
   const [blockNumber, setBlockNumber] = useState(0);
   const [chainOnline, setChainOnline] = useState(false);
@@ -289,11 +288,7 @@ export default function AdminApp() {
   const supplyPct = calcPct(rewardSupply, rewardCap);
 
   return (
-    <div
-      className={`app-shell owner-console ${
-        presentationMode ? "presentation-mode" : ""
-      }`}
-    >
+    <div className="app-shell owner-console">
       <header className="topbar">
         <div className="brand-group">
           <MasterChefLogo variant="owner" />
@@ -313,14 +308,6 @@ export default function AdminApp() {
         </div>
 
         <div className="topbar-controls">
-          <button
-            type="button"
-            className={`btn btn-ghost btn-sm ${presentationMode ? "active" : ""}`}
-            onClick={() => setPresentationMode((v) => !v)}
-          >
-            {presentationMode ? "Đang trình chiếu" : "Trình chiếu"}
-          </button>
-
           <a className="btn btn-ghost btn-sm portal-link" href="/">
             ← Giao diện User
           </a>

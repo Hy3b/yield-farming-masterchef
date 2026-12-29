@@ -31,7 +31,6 @@ export default function App() {
   const [account, setAccount] = useState("");
   const [walletMode, setWalletMode] = useState(""); // "" | "local" | "metamask"
   const [activeTab, setActiveTab] = useState("farming");
-  const [presentationMode, setPresentationMode] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
 
@@ -393,7 +392,7 @@ export default function App() {
   }, [poolItems, farmFilter, searchQuery, sortBy]);
 
   return (
-    <div className={`app-shell ${presentationMode ? "presentation-mode" : ""}`}>
+    <div className="app-shell">
       <header className="topbar">
         <div className="brand-group">
           <MasterChefLogo variant="user" />
@@ -509,17 +508,6 @@ export default function App() {
             </button>
             {menuOpen && (
               <div className="utility-popover">
-                <button
-                  type="button"
-                  className="utility-item"
-                  onClick={() => {
-                    setPresentationMode((v) => !v);
-                    setMenuOpen(false);
-                  }}
-                >
-                  <span>Chế độ trình chiếu</span>
-                  <span>{presentationMode ? "Bật" : "Tắt"}</span>
-                </button>
                 <a className="utility-item" href="/admin.html">
                   <span>Cổng Owner Console</span>
                   <span>↗</span>

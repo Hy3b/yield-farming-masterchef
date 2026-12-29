@@ -86,17 +86,12 @@ code,
   font-variant-numeric: tabular-nums;
 }
 
-/* Shell & Presentation Scale */
+/* Shell */
 .app-shell {
   max-width: 1280px;
   margin: 0 auto;
   padding: 20px 24px 68px;
   transition: max-width 0.2s ease, font-size 0.2s ease;
-}
-
-.app-shell.presentation-mode {
-  max-width: 1500px;
-  font-size: 108%;
 }
 
 .app-shell.owner-console {
